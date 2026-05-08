@@ -4,7 +4,33 @@
 
 ---
 
-## ปัญหาเดิม: GitHub Actions Cron ไม่แม่นยำ
+## ข้อจำกัดของ Render Free Tier
+
+Render แผนฟรีมี 2 ข้อจำกัดหลักที่ต้องระวัง:
+
+### 1. Spin Down หลัง 15 นาที
+
+ถ้าไม่มี HTTP request เข้ามานาน **15 นาที** Render จะ spin down service อัตโนมัติ เมื่อมี request เข้ามาใหม่ต้องรอ cold start ซึ่งกินเวลา **นานกว่า 30 วินาที** ทำให้ผู้ใช้รอนานหรือ timeout
+
+**วิธีแก้:** ping ทุก 14 นาที ในช่วงเวลาที่ต้องการให้ service ตื่น
+
+### 2. 750 ชั่วโมง/เดือน Free Compute Hours
+
+Render ให้ free compute hours รวม **750 ชั่วโมง/เดือน** สำหรับทุก service ในบัญชี ถ้ามีหลาย service ชั่วโมงจะถูกนับรวมกัน
+
+กรณีนี้มี **2 services** ถ้าปลุกตลอด 24 ชั่วโมงจะใช้ `2 × 24 × 31 = 1,488 ชั่วโมง/เดือน` ซึ่งเกิน limit มาก
+
+**วิธีแก้:** ปลุกเฉพาะช่วงเวลาทำงาน **08:00–17:59** เท่านั้น
+
+```
+2 services × 10 ชั่วโมง/วัน × 31 วัน = 620 ชั่วโมง/เดือน ✅ (ไม่เกิน 750)
+```
+
+> **หมายเหตุ:** Render มีฟีเจอร์ [Cron Jobs](https://render.com/docs/cronjobs) ในตัวอยู่แล้ว แต่ต้องใช้แผนที่เสียเงิน ไม่รองรับแผน Free ดังนั้นถ้าอยากประหยัดค่าใช้จ่ายต้องหาทางออกอื่น
+
+---
+
+## ทำไมไม่ใช้ GitHub Actions?
 
 ตอนแรกแก้ด้วย GitHub Actions ตั้ง cron ไว้ปลุก Render ทุกเช้า แต่เจอว่า:
 
@@ -14,17 +40,15 @@
 
 สรุปคือ GitHub Actions ไม่เหมาะกับงานที่ต้องการความแม่นยำด้านเวลา
 
-> **หมายเหตุ:** Render มีฟีเจอร์ [Cron Jobs](https://render.com/docs/cronjobs) ในตัวอยู่แล้ว แต่ต้องใช้แผนที่เสียเงิน ไม่รองรับแผน Free ดังนั้นถ้าอยากประหยัดค่าใช้จ่ายต้องหาทางออกอื่น
-
 ---
 
 ## วิธีแก้: ใช้ Pipedream + cron-job.org คู่กัน
 
-ใช้ 2 เครื่องมือทำงานร่วมกัน เพื่อความมั่นใจว่า Render จะถูกปลุกทุกเช้าตรงเวลา
+ใช้ 2 เครื่องมือทำงานร่วมกัน แต่ละอันรับหน้าที่ต่างกัน
 
 ---
 
-## ส่วนที่ 1: Pipedream — ตัว Trigger หลัก
+## ส่วนที่ 1: Pipedream — ปลุกตอนเช้า (Cold Start)
 
 [Pipedream](https://pipedream.com) เป็น workflow automation platform ที่มีแผนฟรี สร้าง workflow ชื่อ `render-wakeup` ไว้ดังนี้
 
@@ -46,14 +70,12 @@ Ping_rental_management (HTTP GET)
 
 Pipedream จึงเหมาะกับหน้าที่นี้กว่า เพราะรองรับ request ที่ใช้เวลานานได้
 
-### ข้อดีของ Pipedream เทียบกับ GitHub Actions
-
 | | GitHub Actions | Pipedream |
 |---|---|---|
 | Timezone support | ❌ UTC only | ✅ เลือก timezone ได้ |
 | ความแม่นยำ | ⚠️ delay ได้หลายชั่วโมง | ✅ ตรงเวลา |
 | Auto-disable | ❌ หลัง 60 วัน inactive | ✅ ไม่มี |
-| Timeout | ✅ สูง | ✅ สูง รับ cold start ได้ |
+| Timeout | ❌ อาจ timeout | ✅ รับ cold start ได้ |
 | ฟรี | ✅ | ✅ (มี limit) |
 
 ### วิธีตั้งค่า Trigger
@@ -81,9 +103,9 @@ Pipedream จึงเหมาะกับหน้าที่นี้กว�
 
 ---
 
-## ส่วนที่ 2: cron-job.org — Backup และ Keep-Alive ระหว่างวัน
+## ส่วนที่ 2: cron-job.org — Keep-Alive ระหว่างวัน
 
-[cron-job.org](https://cron-job.org) เป็นบริการ cron ฟรี ใช้เป็น backup และ ping ถี่ขึ้นระหว่างวันเพื่อไม่ให้ Render หลับ
+[cron-job.org](https://cron-job.org) เป็นบริการ cron ฟรี รับหน้าที่ ping ทุก 14 นาทีระหว่างวันเพื่อไม่ให้ Render หลับอีก หลังจาก Pipedream ปลุกแล้ว
 
 ### วิธีตั้งค่า
 
@@ -103,21 +125,22 @@ Pipedream จึงเหมาะกับหน้าที่นี้กว�
 
 หมายความว่า: ping ทุก 14 นาที ตั้งแต่ 8 โมงเช้าถึง 5 โมงเย็น (ในช่วงเวลาทำงาน)
 
-> **ทำไม 14 นาที?** Render จะ spin down หลังจากไม่มี request **15 นาที** การ ping ทุก 14 นาทีจึงการันตีว่า service จะตื่นตลอด
+> **ทำไม 14 นาที?** Render จะ spin down หลังจากไม่มี request **15 นาที** การ ping ทุก 14 นาทีจึงการันตีว่า service จะตื่นตลอด และ response จาก service ที่ตื่นแล้วจะเร็วกว่า 30 วินาทีแน่นอน ไม่เกิน timeout ของ cron-job.org
 
 ---
 
 ## สรุปภาพรวม
 
 ```
-07:50 น.  →  Pipedream ปลุก Render (ก่อนเวลาทำงาน)
+07:50 น.  →  Pipedream ปลุก Render (cold start อาจนานกว่า 30 วิ)
 08:00 น.  →  cron-job.org เริ่ม ping ทุก 14 นาที
-17:00 น.  →  cron-job.org หยุด ping (นอกเวลาทำงาน)
+17:59 น.  →  cron-job.org หยุด ping → Render หลับได้ (ประหยัด hours)
 ```
 
-ใช้ 2 เครื่องมือแบบนี้:
-- **Pipedream** — ปลุกตอนเช้า รับมือ cold start ได้ เพราะไม่มีข้อจำกัด timeout 30 วินาที
-- **cron-job.org** — keep-alive ระหว่างวัน หลังจาก Render ตื่นแล้ว ping ทุก 14 นาทีไม่ให้หลับอีก (response เร็ว ไม่เกิน 30 วินาที)
+- **Pipedream** — รับมือ cold start ตอนเช้า ไม่มี timeout 30 วินาทีมาขวาง
+- **cron-job.org** — keep-alive ระหว่างวัน response เร็ว ไม่เกิน timeout
+
+การจำกัดเวลาปลุกแค่ 08:00–17:59 ทำให้ใช้ชั่วโมงเพียง **620 ชั่วโมง/เดือน** ไม่เกิน limit 750 ชั่วโมง แม้จะมี 2 services
 
 ---
 
