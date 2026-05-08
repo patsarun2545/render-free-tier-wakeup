@@ -14,6 +14,8 @@
 
 สรุปคือ GitHub Actions ไม่เหมาะกับงานที่ต้องการความแม่นยำด้านเวลา
 
+> **หมายเหตุ:** Render มีฟีเจอร์ [Cron Jobs](https://render.com/docs/cronjobs) ในตัวอยู่แล้ว แต่ต้องใช้แผนที่เสียเงิน ไม่รองรับแผน Free ดังนั้นถ้าอยากประหยัดค่าใช้จ่ายต้องหาทางออกอื่น
+
 ---
 
 ## วิธีแก้: ใช้ Pipedream + cron-job.org คู่กัน
@@ -36,6 +38,14 @@ Ping_dress_rental_web (HTTP GET)
 Ping_rental_management (HTTP GET)
 ```
 
+### ทำไมต้องใช้ Pipedream ปลุกตอนเช้า?
+
+การปลุก Render จาก cold start ครั้งแรกกินเวลา **นานกว่า 30 วินาที** เสมอ
+
+ปัญหาคือ cron-job.org แผนฟรีตั้ง timeout ได้สูงสุดแค่ **30 วินาที** ซึ่งไม่พอ — job จะ fail ทุกครั้งที่ Render ยังไม่ตื่นทัน
+
+Pipedream จึงเหมาะกับหน้าที่นี้กว่า เพราะรองรับ request ที่ใช้เวลานานได้
+
 ### ข้อดีของ Pipedream เทียบกับ GitHub Actions
 
 | | GitHub Actions | Pipedream |
@@ -43,6 +53,7 @@ Ping_rental_management (HTTP GET)
 | Timezone support | ❌ UTC only | ✅ เลือก timezone ได้ |
 | ความแม่นยำ | ⚠️ delay ได้หลายชั่วโมง | ✅ ตรงเวลา |
 | Auto-disable | ❌ หลัง 60 วัน inactive | ✅ ไม่มี |
+| Timeout | ✅ สูง | ✅ สูง รับ cold start ได้ |
 | ฟรี | ✅ | ✅ (มี limit) |
 
 ### วิธีตั้งค่า Trigger
@@ -105,8 +116,8 @@ Ping_rental_management (HTTP GET)
 ```
 
 ใช้ 2 เครื่องมือแบบนี้:
-- **Pipedream** รับหน้าที่ปลุกตอนเช้าให้ตรงเวลา
-- **cron-job.org** รับหน้าที่ keep-alive ระหว่างวันไม่ให้หลับ
+- **Pipedream** — ปลุกตอนเช้า รับมือ cold start ได้ เพราะไม่มีข้อจำกัด timeout 30 วินาที
+- **cron-job.org** — keep-alive ระหว่างวัน หลังจาก Render ตื่นแล้ว ping ทุก 14 นาทีไม่ให้หลับอีก (response เร็ว ไม่เกิน 30 วินาที)
 
 ---
 
